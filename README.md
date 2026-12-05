@@ -3,10 +3,10 @@
 **让 Gemini 网页端读取、搜索你指定的 Windows 项目文件。** 用本地工作台管理权限和连接。MIT 开源，免费版无需激活码，首次使用保持默认只读即可。
 
 [![Version 2.0.1](https://img.shields.io/badge/version-2.0.1-14645b)](CHANGELOG.md)
-[![Windows x64](https://img.shields.io/badge/Windows-x64-1264a3)](https://github.com/ForeverCG/gemini-local-bridge/releases/latest)
+[![Windows x64](https://img.shields.io/badge/Windows-x64-1264a3)](../../releases/latest)
 [![MIT](https://img.shields.io/badge/license-MIT-486860)](LICENSE)
 
-**[下载 Windows x64 运行包](https://github.com/ForeverCG/gemini-local-bridge/releases/latest)** · [图文速查 PDF](免费版本地桥-新人图文接入说明.pdf) · [版本记录](CHANGELOG.md)
+**[下载 Windows x64 运行包](../../releases/latest)** · [图文速查 PDF](免费版本地桥-新人图文接入说明.pdf) · [版本记录](CHANGELOG.md)
 
 [工作原理与安全](#工作原理与安全) · [首次安装](#首次安装) · [创建连接和首测](#创建连接和首测) · [功能与用法](#功能与用法) · [排查问题](#排查问题) · [更新卸载与反馈](#更新卸载与反馈)
 

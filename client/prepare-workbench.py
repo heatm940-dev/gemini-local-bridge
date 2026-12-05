@@ -1,9 +1,12 @@
 """Embed the existing web workbench and add desktop-only navigation."""
 from pathlib import Path
+import json
 import sys
 
 root = Path(__file__).resolve().parent.parent
 source = Path(sys.argv[2]) if len(sys.argv) > 2 else root / "src" / "console.html"
+# 诊断面板里的版本号从 package.json 读，别在这里写死——否则每发一版都要记得改这行。
+version = json.loads((root / "package.json").read_text(encoding="utf-8"))["version"]
 page = source.read_text(encoding="utf-8")
 page = page.replace("</head>", """
 <style>
@@ -229,7 +232,7 @@ $('desktopDiagnostic').onclick = async () => {
   const status = await apiFetch('/api/status').then(r => r.json()).catch(() => ({}));
   const issues = status.runtimeProblems || {};
   const safe = [
-    (info.product || '本地桥') + ' 1.0.2',
+    (info.product || '本地桥') + ' __VERSION__',
     '配置：' + (info.settingsDamaged ? '损坏或不可读' : info.configured ? '已安装' : '未安装'),
     '服务：' + (status.ok ? '本机可用' : '本机不可达'),
     '工作区：' + (status.workspaceProblem ? '不可用' : status.ok ? '可访问' : '待检查'),
@@ -398,4 +401,4 @@ setInterval(() => {
 }, 30000);
 </script>
 </body>""")
-Path(sys.argv[1]).write_text(page, encoding="utf-8")
+Path(sys.argv[1]).write_text(page.replace("__VERSION__", version), encoding="utf-8")

@@ -271,8 +271,13 @@ sealed partial class DesktopWorkbench : Form
     }
 }
 
-static class BridgeProgram
+static partial class BridgeProgram
 {
+    // BuildVersion 不在源码里，由打包脚本按 package.json 生成 BuildInfo.g.cs。
+    // 以前这里是 const string expectedVersion = "1.0.2"，改版本时忘了改它，
+    // 新包一启动就报"客户端与安装文件的产品或版本不同"直接退出。
+
+    /// <summary>启动前核对安装包完整性，以及清单里的产品名和版本号。</summary>
     static void VerifyPackage() {
 #if GPT_FREE
         const string expectedProduct = "gpt-local-bridge";
@@ -282,7 +287,9 @@ static class BridgeProgram
         throw new IOException("请按 README 选择产品后重新编译。");
 #endif
 #if GPT_FREE || GEMINI_FREE
-        const string expectedVersion = "1.0.2";
+        // 版本号不再写在这里。打包时通过 BuildVersion 传入，运行期再和 package.json 对一次；
+        // 死写 "1.0.2" 会让新版本包一启动就报"产品或版本不同"直接退出。
+        const string expectedVersion = BuildVersion;
         string root = AppDomain.CurrentDomain.BaseDirectory;
         foreach (string item in new[] { "package.json", "package-lock.json", "WebView2Loader.dll",
                  "Microsoft.Web.WebView2.Core.dll", "Microsoft.Web.WebView2.WinForms.dll",

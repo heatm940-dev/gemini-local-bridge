@@ -23,3 +23,7 @@ dist/
 *.dll
 *.pdb
 /Workbench.html
+
+# 打包时由 build-release.ps1 生成，不入库
+BuildInfo.g.cs
+client/BuildInfo.g.cs

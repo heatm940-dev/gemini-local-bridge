@@ -2,11 +2,11 @@
 
 **让 Gemini 网页端读取、搜索你指定的 Windows 项目文件。** 用本地工作台管理权限和连接。MIT 开源，免费版无需激活码，首次使用保持默认只读即可。
 
-[![Version 1.0.2](https://img.shields.io/badge/version-1.0.2-14645b)](https://github.com/ForeverCG/gemini-local-bridge/releases/tag/v1.0.2)
+[![Version 2.0.1](https://img.shields.io/badge/version-2.0.1-14645b)](CHANGELOG.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-1264a3)](https://github.com/ForeverCG/gemini-local-bridge/releases/latest)
 [![MIT](https://img.shields.io/badge/license-MIT-486860)](LICENSE)
 
-**[下载 Windows x64 运行包](https://github.com/ForeverCG/gemini-local-bridge/releases/download/v1.0.2/gemini-local-bridge-1.0.2-win-x64-runtime.zip)** · [图文速查 PDF](免费版本地桥-新人图文接入说明.pdf) · [版本记录](CHANGELOG.md)
+**[下载 Windows x64 运行包](https://github.com/ForeverCG/gemini-local-bridge/releases/latest)** · [图文速查 PDF](免费版本地桥-新人图文接入说明.pdf) · [版本记录](CHANGELOG.md)
 
 [工作原理与安全](#工作原理与安全) · [首次安装](#首次安装) · [创建连接和首测](#创建连接和首测) · [功能与用法](#功能与用法) · [排查问题](#排查问题) · [更新卸载与反馈](#更新卸载与反馈)
 
@@ -47,10 +47,10 @@ flowchart LR
 
 1. 从上方下载 **Gemini Local Bridge Windows x64 运行包**。把 ZIP 完整解压到你账号可写的普通本机文件夹。
 2. 双击解压目录里的 **BridgeClient.exe**。工作台、脚本、运行文件和 DLL 需要一起留在目录里。
-3. 当前 EXE 未签名，Windows 可能提示未知发布者。先核对仓库来源和[官方 SHA-256 校验单](https://github.com/ForeverCG/gemini-local-bridge/releases/download/v1.0.2/SHA256SUMS-runtime.txt)。在 ZIP 所在目录打开 PowerShell，运行下面这行，把输出中的 Hash 和校验单里对应文件的值对照。
+3. 当前 EXE 未签名，Windows 可能提示未知发布者。先核对仓库来源和官方 SHA-256 校验单（随 Release 一同发布）。在 ZIP 所在目录打开 PowerShell，运行下面这行，把输出中的 Hash 和校验单里对应文件的值对照。
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath './gemini-local-bridge-1.0.2-win-x64-runtime.zip'
+   Get-FileHash -Algorithm SHA256 -LiteralPath './gemini-local-bridge-2.0.1-win-x64-runtime.zip'
    ```
 
 ### 3. 首次检查与启动
@@ -104,9 +104,32 @@ flowchart LR
 | 建立项目或找回已登记目录 | 工作区模式下，可发「在当前工作区创建‘演示项目’文件夹并登记」或「登记已有的‘演示项目’」。`project_create` 和 `project_register` 会写入目录或登记信息，`project_context` 可查看已登记的项目。 |
 | 创建或修改文本 | 在「安全边界与权限控制」选择「工作区模式」及「仅允许读写文件，禁止执行命令」，保存。然后发「在工作区新建 demo.md，只写一行测试」或「只替换 demo.md 中的旧标题」。`write_file` 能覆盖同名文件，`edit_file` 用于精确替换。修改原件前先备份。 |
 | 执行脚本和后台任务 | 有需要时在工作台允许命令并保存。`run_command` 执行 PowerShell、Node.js 或已准备好的 Python 脚本。耗时任务用 `start_process` 启动，记下返回的进程编号，再用 `list_processes` 或 `read_process` 查进度和输出，用 `stop_process` 停止。先用临时测试文件试跑，用完关掉命令权限。 |
-| 图片与桌面结构 | Windows 桌面组件可用 `win_Snapshot` 读控件结构。Gemini 版当前不支持经本地桥后台读图或接收桌面截图。想让 Gemini 看图时，请在 Gemini 网页手动上传你选中的文件。 |
+| 图片与桌面结构 | 直接发「用 view_image 打开 work/preview.png，把返回的 previewUrl 发给我」即可。`view_image` 按文件头校验 PNG / JPEG / WebP / GIF / BMP（改扩展名无效，单张上限 8 MiB）。ChatGPT 连接器可直接收到图片；Gemini 连接器（`.googleusercontent.com` 回调）不收图片内容，本地桥会把图片换成一条 `127.0.0.1` 上的预览短链，你在本机浏览器点开就能看——链接只在本机回环可用，5 分钟内有效，有命中次数上限。Windows 桌面组件可用 `win_Snapshot` 读控件结构。 |
 | 操作 Windows 桌面 | 在「安装与配置」勾选「桌面操作」，按页面提示补装或复用 Windows MCP，并在组件就绪后重启桥。桌面工具要求全盘模式，点按、输入、启动应用等操作还要求允许命令。可先在已登录的 Windows 桌面上，发送「打开空白记事本，用控件结构确认窗口后输入‘桌面操作测试’」，观察实际窗口。 |
 | 查看记录和停止操作 | 到工作台「真实操作记录」查看近期调用是否成功。发现任务超范围时可「一键紧急暂停」，确认后再点「恢复运行」。暂时不用服务时点「退出服务」。 |
+
+### 文件编辑历史恢复
+
+`write_file` 和 `edit_file` 在动盘之前会先把原文件按**原始字节**存一份快照（存字节不存文本 diff，恢复后换行符和编码都不会变）。工作台「文件编辑历史与快照恢复」面板可以一键恢复：
+
+- 恢复是字节级还原，不是"尽力接近"。恢复前会校验快照的 SHA-256，快照文件被外部改过就拒绝恢复。
+- **新建文件的快照，恢复动作是删除该文件**（否则会留下一个本该不存在的文件）。
+- 回滚本身也会先拍一张快照，所以误点了还能再撤销回来。
+- 单文件超过 32 MB 只记元数据、标记为不可恢复，不会把 `.state` 撑爆。默认每个文件保留 20 个版本、总量上限 512 MB，超出按最老的先删。
+- 只覆盖 `write_file` / `edit_file`。**`run_command` 和外部软件产生的修改不在快照范围内**，这类改动请靠项目备份。
+
+### 跨 AI 共享记忆与断点
+
+同一台机器上同时接了 ChatGPT 和 Gemini 两个本地桥时，两边读写同一份 `memory.sqlite`，断点天然互通：Gemini 调研到一半写下断点，切到 ChatGPT 说一句「读一下我本地的项目断点」，就能接着干。
+
+- `memory_save` / `memory_list` / `memory_search` / `memory_delete` 管长期事实（技术栈、命令、偏好）。
+- `project_checkpoint` 管任务断点（目标、下一步、备注），同一个项目只有一条，重复写是覆盖。
+- 工作台「跨 AI 共享记忆」面板可以按关键词搜索、也能逐条删除——删掉之后两边同时读不到。
+- 全部落本地 SQLite，不联网，拷到另一台机器就能带走。
+
+### 双端交接 Prompt 模板
+
+工作台有现成的三段指令可以一键复制：留断点给另一个 AI 接力、恢复跨端进度、让 Gemini 走本机预览链接看图。
 
 **切换工作区**时，在工作台「安全边界与权限控制」点「选择文件夹」并「保存设置」。确实需要取用其他项目时才添加「额外允许目录」。点完保存后重新读取一个已知文件，确认网页用的是当前工作台和目录。
 

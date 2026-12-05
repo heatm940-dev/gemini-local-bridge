@@ -13,12 +13,17 @@ import { createOAuthMetadata, getOAuthProtectedResourceMetadataUrl, mcpAuthRoute
 import { requireBearerAuth } from '@modelcontextprotocol/sdk/server/auth/middleware/bearerAuth.js';
 import { createAuditLogger } from './audit.mjs';
 import { startConsoleServer } from './console.mjs';
+import { createMemoryStore, createMemoryTools } from './memory.mjs';
 import { createOmniOAuthProvider } from './oauth-provider.mjs';
+import { createPreviewService, issueBufferToken } from './preview.mjs';
+import { createRedactor } from './redact.mjs';
 import { getWorkspaceProblem, loadSettings, recordSettingsBackup, saveSettings } from './settings.mjs';
-import { blocked, protectStateDirectory } from './security.mjs';
+import { blocked, checkedPath, protectStateDirectory } from './security.mjs';
+import { createSnapshotStore } from './snapshots.mjs';
 import { createCommandTools } from './tools/commands.mjs';
 import { createDesktopTools } from './tools/desktop.mjs';
 import { createWorkspaceTools } from './tools/workspace.mjs';
+import { PRODUCT_NAME, PRODUCT_VERSION } from './version.mjs';
 
 const defaultProjectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -70,6 +75,11 @@ export async function startOmniBridge(options = {}) {
   const bridgePort = options.bridgePort ?? currentSettings.bridgePort;
   const consolePort = options.consolePort ?? currentSettings.consolePort;
 
+  // 提到前面声明：预览链接和 /mcp 处理器都要读它，避免 TDZ
+  let consoleSrv = null;
+  let settingsQueue = Promise.resolve();
+  let closing = false;
+
   let projectProblem = '';
   let projectTools;
   try {
@@ -90,9 +100,35 @@ export async function startOmniBridge(options = {}) {
     });
   }
 
-  const enableMemory = false;
-  const enableSnapshots = false;
-  const snapshots = null;
+  // 三个原本被写死关闭的能力，现在按设置开启。
+  // 任何一个初始化失败都不拦启动：降级成「该面板显示不可用」，其余工具照常工作。
+  let snapshots = null;
+  let snapshotProblem = '';
+  if (currentSettings.snapshotEnabled !== false && options.enableSnapshots !== false) {
+    try {
+      snapshots = await createSnapshotStore({ stateDir, getSettings });
+    } catch (err) {
+      snapshotProblem = `编辑历史不可用：${err.message}`;
+    }
+  }
+
+  let memoryTools = { tools: [], has: () => false, listAll: () => ({ items: [], checkpoints: [], totalItems: 0, totalCheckpoints: 0 }), close: () => {} };
+  let memoryProblem = '';
+  let memoryStore = null;
+  if (currentSettings.memoryEnabled !== false && options.enableMemory !== false) {
+    try {
+      memoryStore = await createMemoryStore({ stateDir, getSettings });
+      memoryTools = createMemoryTools({ store: memoryStore, source: 'gemini' });
+      if (snapshots) memoryTools = { ...memoryTools, snapshots };
+    } catch (err) {
+      memoryProblem = `共享记忆不可用：${err.message}`;
+    }
+  }
+  // 跨 AI 共享：ChatGPT 版桥若指向同一个 stateDir，两边读写同一份 memory.sqlite，断点天然互通。
+  const sharedStateDir = currentSettings.sharedMemoryDir || '';
+
+  const preview = createPreviewService({ resolvePath: input => checkedPath(input, getSettings()) });
+  const redact = createRedactor(() => ownerToken ? [ownerToken] : []);
 
   const workspaceTools = createWorkspaceTools({
     getSettings,
@@ -102,17 +138,56 @@ export async function startOmniBridge(options = {}) {
     getDesktopStatus: () => desktop.status,
     projectTools,
     snapshots,
+    preview,
+    getPreviewOrigin: () => consoleSrv ? `http://127.0.0.1:${consolePort}` : '',
   });
   const commandTools = createCommandTools({
     getSettings,
     audit,
     customApprove: options.customApprove,
+    redact,
   });
-  const memoryTools = { tools: [], has: () => false, listAll: () => ({ items: [], checkpoints: [], totalItems: 0, totalCheckpoints: 0 }) };
 
   const allTools = projectProblem
     ? workspaceTools.tools.filter(tool => tool.annotations?.readOnlyHint)
-    : [...workspaceTools.tools, ...commandTools.tools, ...memoryTools.tools, ...desktop.tools.filter(tool => tool.name !== 'win_Screenshot')];
+    : [...workspaceTools.tools, ...commandTools.tools, ...memoryTools.tools, ...desktop.tools];
+
+  // 连接器能不能收 MCP image content，取决于它注册的回调域名：
+  // Gemini 侧走 .googleusercontent.com，会把 image 类型整块丢掉；ChatGPT 侧能收。
+  // 判定放在请求里（按 bearer token 反查客户端），不再无条件剥图。
+  function clientAcceptsImages(redirectUris) {
+    return !redirectUris.some(uri => {
+      try { return new URL(uri).hostname.endsWith('.googleusercontent.com'); } catch { return false; }
+    });
+  }
+
+  function bearerOf(req) {
+    const header = String(req.headers.authorization || '');
+    return header.toLowerCase().startsWith('bearer ') ? header.slice(7).trim() : '';
+  }
+
+  // 把 image content 换成文字说明 + 本机预览短链，供收不了图的客户端使用。
+  function degradeImages(result, origin) {
+    const items = result.content || [];
+    const out = [];
+    let index = 0;
+    for (const item of items) {
+      if (item.type !== 'image') { out.push(item); continue; }
+      index += 1;
+      const bytes = Buffer.from(item.data || '', 'base64');
+      const token = issueBufferToken(preview, { bytes, mimeType: item.mimeType, name: item._name || 'image' });
+      out.push({
+        type: 'text',
+        text: [
+          `[image #${index}] ${item.mimeType} · ${bytes.length} bytes`,
+          `This connector cannot receive image content. Open the preview in a local browser:`,
+          `${origin}/preview/${token.token}`,
+          `Link is loopback-only, single use, expires at ${token.expiresAt}.`,
+        ].join('\n'),
+      });
+    }
+    return { ...result, content: out };
+  }
 
   const app = express();
   app.disable('x-powered-by');
@@ -194,7 +269,7 @@ export async function startOmniBridge(options = {}) {
   });
 
   app.get('/health', (_req, res) => {
-    res.json({ ok: true, name: 'gemini-local-bridge', version: '1.0.2', port: activePort, tools: allTools.length });
+    res.json({ ok: true, name: PRODUCT_NAME, version: PRODUCT_VERSION, port: activePort, tools: allTools.length });
   });
 
   app.all('/mcp', authorize, express.json({ limit: '4mb' }), async (req, res) => {
@@ -205,19 +280,27 @@ export async function startOmniBridge(options = {}) {
     }
 
     const server = new Server(
-      { name: 'gemini-local-bridge', version: '1.0.2' },
+      { name: PRODUCT_NAME, version: PRODUCT_VERSION },
       {
         capabilities: { tools: {} },
         instructions: [
           'Connected to the user local machine via Gemini Local Bridge.',
-          'Use workspace tools (list_files, read_file, write_file, edit_file, search_files) for files.',
+          'Use workspace tools (list_files, read_file, write_file, edit_file, search_files, view_image) for files.',
           'Use run_command / start_process (powershell, python, node) with built-in UTF-8 support for scripts and batch operations.',
+          'Use memory_save / memory_list / memory_search and project_checkpoint to hand work off between AI clients sharing this bridge.',
+          'Every write_file / edit_file is snapshotted; the local user can roll back from the control console.',
         ].join(' '),
       },
     );
 
     const transport = new StreamableHTTPServerTransport({ enableJsonResponse: true, sessionIdGenerator: undefined });
     res.once('close', () => { void server.close().catch(() => {}); });
+
+    // 按本次请求的 bearer token 反查客户端，决定图能不能直接发。
+    const clientInfo = await oauthProvider.clientForAccessToken(bearerOf(req)).catch(() => null);
+    const imageSupported = clientAcceptsImages(clientInfo?.redirectUris || []);
+    const previewOrigin = `http://127.0.0.1:${consoleSrv ? consoleSrv.port : consolePort}`;
+    const finish = result => (imageSupported ? result : degradeImages(result, previewOrigin));
 
     server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: allTools }));
     server.setRequestHandler(CallToolRequestSchema, async request => {
@@ -231,14 +314,10 @@ export async function startOmniBridge(options = {}) {
         if (workspaceProblem) return blocked(workspaceProblem.message, workspaceProblem.code);
       }
 
-      if (workspaceTools.has(name)) return await workspaceTools.call(name, args, controller.signal);
-      if (commandTools.has(name)) return await commandTools.call(name, args, controller.signal);
-      if (memoryTools.has(name)) return await memoryTools.call(name, args, controller.signal);
-      if (name === 'win_Screenshot') return blocked('Gemini cannot receive desktop screenshots through this bridge. Use win_Snapshot for window structure.');
-      if (desktop.has(name)) {
-        const result = await desktop.call(name, args, controller.signal);
-        return { ...result, content: (result.content || []).filter(item => item.type !== 'image') };
-      }
+      if (workspaceTools.has(name)) return await finish(await workspaceTools.call(name, args, controller.signal));
+      if (commandTools.has(name)) return await finish(await commandTools.call(name, args, controller.signal));
+      if (memoryTools.has(name)) return await finish(await memoryTools.call(name, args, controller.signal));
+      if (desktop.has(name)) return await finish(await desktop.call(name, args, controller.signal));
       return blocked(`Unknown tool: ${name}`, 'UNKNOWN_TOOL');
     });
 
@@ -263,9 +342,6 @@ export async function startOmniBridge(options = {}) {
   }
   activePort = httpServer.address().port;
 
-  let consoleSrv = null;
-  let settingsQueue = Promise.resolve();
-  let closing = false;
   async function close() {
     if (closing) return;
     closing = true;
@@ -277,6 +353,8 @@ export async function startOmniBridge(options = {}) {
     });
     await desktop.close().catch(() => {});
     projectTools.store.close();
+    try { memoryTools.close?.(); } catch {}
+    try { snapshots?.close?.(); } catch {}
     await oauthProvider.close();
     await audit.flush();
   }
@@ -285,20 +363,23 @@ export async function startOmniBridge(options = {}) {
     consoleSrv = await startConsoleServer({
       port: consolePort,
       nativeKey: process.platform === 'win32' ? await ensureNativeKey(stateDir) : null,
-      product: 'gemini-local-bridge',
+      product: PRODUCT_NAME,
       getSettings,
       checkWorkspace,
       getRuntimeProblems: () => ({
         project: projectProblem,
         oauth: oauthProvider.hasWriteProblem() ? '授权状态无法保存。请检查安装目录的可写空间和文件占用，再在网页重试。' : '',
         tunnel: options.getTunnelProblem?.() || '',
+        snapshots: snapshotProblem,
+        memory: memoryProblem,
       }),
       updateSettings: patch => {
         const pending = settingsQueue.then(async () => {
           // Installer-selected executables can only be set by the local installer.
           const editable = new Set(['permissionMode', 'approvalMode', 'workspace', 'extraDirectories',
             'publicOrigin', 'pathPrefix', 'commandTimeoutSec', 'accessTokenDays', 'refreshTokenDays',
-            'emergencyPaused', 'screenshotCompress', 'screenshotMaxKb', 'bridgePort', 'consolePort']);
+            'emergencyPaused', 'screenshotCompress', 'screenshotMaxKb', 'bridgePort', 'consolePort',
+            'snapshotEnabled', 'snapshotKeepPerFile', 'snapshotMaxTotalMb', 'memoryEnabled', 'memoryMaxItems']);
           if (Object.keys(patch).some(key => !editable.has(key))) throw new Error('Unsupported settings field.');
           if (currentSettings.installerConnection === 'quick' && patch.publicOrigin) {
             if (new URL(patch.publicOrigin).hostname.endsWith('.trycloudflare.com')) {
@@ -326,6 +407,9 @@ export async function startOmniBridge(options = {}) {
       audit,
       memory: memoryTools,
       snapshots,
+      preview,
+      resolvePath: input => checkedPath(input, getSettings()),
+      sharedStateDir,
       onRestart: options.onRestart,
       onShutdown: options.onShutdown,
     });

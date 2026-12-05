@@ -33,6 +33,12 @@ input,select,textarea{min-width:0;width:100%;border:1px solid #cdd8d1;border-rad
 button{font:600 13px/1.5 inherit;font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;border:1px solid #c8d5cd;border-radius:8px;background:#f4f7f2;color:var(--ink);padding:8px 12px;white-space:nowrap}
 button:hover{filter:brightness(.95)}button:focus-visible,input:focus-visible,select:focus-visible,textarea:focus-visible,a:focus-visible{outline:3px solid #51a08a;outline-offset:2px}
 button:disabled{opacity:.55;cursor:not-allowed}.btn-blue,.btn-green{background:var(--accent);border-color:transparent;color:white}.btn-amber{color:#744516;background:#fff2db;border-color:#e8c899}.btn-red{color:#912e2c;background:#ffebe7;border-color:#eab7b1}.actions .btn-blue{background:#c2f3d3;color:#153f31}.btn-sm{font-size:12px;padding:6px 10px}
+/* 幽灵按钮：原先 .btn-ghost 只有类名没有样式，落到全局 button 的浅米白底上，
+   浅色文字（#ffd5cc）配浅底对比度只有 1.24，肉眼几乎看不见。 */
+.btn-ghost{background:transparent;border:1px solid #c8d5cd;color:var(--accent)}
+/* hero 是深绿底（#163631），幽灵按钮要透明露出底色，浅粉字对比度约 9.7:1 */
+.wrap>.card.top .btn-ghost{background:#ffffff1a;border-color:#8b5349;color:#ffd5cc}
+.wrap>.card.top .btn-ghost:hover{background:#ffffff2b}
 .mono{font:12px/1.6 Consolas,monospace}.warn,.msg{display:none;border-radius:8px;padding:10px 12px;font-size:13px}.warn{margin-top:9px;background:#fff1d7;color:#744818}.msg.show{display:block}.msg.info{background:#ddf0e5;color:#214d3c}.msg.err,.pill-err{background:#ffebe8;color:#852c29}.pill-ok,.tag-ok{color:#216140}.tag-err{color:#92342a}
 .prompt-box{background:#f4f7f2;border:1px solid var(--line);border-radius:11px;padding:15px;display:flex;flex-direction:column;align-items:start;justify-content:space-between;gap:12px}.prompt-title{font-weight:650;color:var(--ink)}.prompt-body{font-size:13px;color:var(--muted);margin-top:7px;overflow-wrap:anywhere}.prompt-box button{background:white;color:var(--accent);border:1px solid #bdcfc3}
 table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;vertical-align:top;border-bottom:1px solid var(--line);padding:9px 7px;overflow-wrap:anywhere}th{background:#f2f5ef;color:#50645a}td[colspan]{text-align:center;color:var(--muted);padding:20px}
@@ -165,13 +171,26 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;v
             <input id="accessTokenDays" type="number" min="1" max="30" />
           </div>
         </div>
+      <label>文件编辑历史与共享记忆</label>
+        <div class="row" style="gap:14px;margin-bottom:6px">
+          <label class="chk-row" style="margin:0;font-weight:500;color:var(--ink)">
+            <input id="snapshotEnabled" type="checkbox" style="width:auto" />
+            <span>写入前自动备份（write_file / edit_file 可回滚）</span>
+          </label>
+        </div>
+        <div class="row" style="gap:14px">
+          <label class="chk-row" style="margin:0;font-weight:500;color:var(--ink)">
+            <input id="memoryEnabled" type="checkbox" style="width:auto" />
+            <span>启用跨 AI 共享记忆（重启后生效）</span>
+          </label>
+        </div>
       </details>
     </div>
   </div>
 
-  <!-- 仅 Pro 版展示：双端交接 Prompt 模板 -->
+  <!-- 双端交接 Prompt 模板 -->
   <div id="proPromptsCard" class="card" style="display:none">
-    <h2>双端交接 Prompt 模板（Pro 专属 · 点击复制发给 ChatGPT / Gemini）</h2>
+    <h2>双端交接 Prompt 模板（点击复制发给 ChatGPT / Gemini）</h2>
     <div class="prompt-grid">
       <div class="prompt-box">
         <div>
@@ -187,17 +206,28 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;v
         </div>
         <button class="btn-blue btn-sm" onclick="copyTpl('tpl2')">复制指令</button>
       </div>
+      <div class="prompt-box">
+        <div>
+          <div class="prompt-title">3. 看图（Gemini 不收回图，走本机预览链接）</div>
+          <div class="prompt-body" id="tpl3">用 view_image 打开 work/preview.png，然后把返回的 previewUrl 原文发给我，我在本机浏览器里点开看。</div>
+        </div>
+        <button class="btn-blue btn-sm" onclick="copyTpl('tpl3')">复制指令</button>
+      </div>
     </div>
   </div>
 
-  <!-- 仅 Pro 版展示：文件编辑历史恢复（写清恢复范围） -->
+  <!-- 文件编辑历史恢复 -->
   <div id="proSnapshotsCard" class="card" style="display:none">
     <div class="top" style="margin-bottom:8px">
-      <h2 style="margin:0">文件编辑历史与快照恢复（Pro 专属）</h2>
-      <button id="refreshSnapBtn" class="btn-sm">刷新快照</button>
+      <h2 style="margin:0">文件编辑历史与快照恢复</h2>
+      <div class="actions">
+        <span id="snapStats" class="mono" style="color:var(--muted)"></span>
+        <button id="refreshSnapBtn" class="btn-sm">刷新快照</button>
+      </div>
     </div>
     <div class="warn" style="display:block;margin-bottom:10px">
       恢复范围说明：仅支持恢复通过 <code>write_file</code> 或 <code>edit_file</code> 修改前的文本文件快照，<strong>不能撤销终端命令（run_command）或外部软件产生的修改</strong>。
+      回滚本身会先再拍一张快照，所以恢复动作可以再撤销。新建文件的快照恢复后等于删除该文件。
     </div>
     <table>
       <thead><tr><th>时间</th><th>工具</th><th>原文件路径</th><th>大小</th><th>操作</th></tr></thead>
@@ -205,15 +235,24 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;v
     </table>
   </div>
 
-  <!-- 仅 Pro 版展示：跨 AI 共享记忆 -->
+  <!-- 跨 AI 共享记忆 -->
   <div id="proMemoryCard" class="card" style="display:none">
     <div class="top" style="margin-bottom:8px">
       <h2 style="margin:0">跨 AI 共享记忆与项目断点（ChatGPT / Gemini 互通）</h2>
-      <button id="refreshMemBtn" class="btn-sm">刷新记忆</button>
+      <div class="actions">
+        <button id="refreshMemBtn" class="btn-sm">刷新记忆</button>
+      </div>
+    </div>
+    <div class="row" style="margin-bottom:10px">
+      <div style="flex:1">
+        <input id="memQuery" placeholder="按关键词搜索记忆与断点，留空则列出最近记录" />
+      </div>
+      <button id="memSearchBtn" class="btn-blue btn-sm">搜索</button>
+      <button id="memClearBtn" class="btn-sm">清空搜索</button>
     </div>
     <table>
-      <thead><tr><th>类型 / Key</th><th>项目</th><th>内容摘要</th><th>更新时间</th></tr></thead>
-      <tbody id="memBody"><tr><td colspan="4">暂无共享记忆</td></tr></tbody>
+      <thead><tr><th>类型 / Key</th><th>项目</th><th>内容摘要</th><th>更新时间</th><th>操作</th></tr></thead>
+      <tbody id="memBody"><tr><td colspan="5">暂无共享记忆</td></tr></tbody>
     </table>
   </div>
 
@@ -246,11 +285,11 @@ table{border-collapse:collapse;width:100%;font-size:12px}th,td{text-align:left;v
 </div>
 
 <script>
-const EDITION = 'gemini-free'; // 'omni-pro' | 'gpt-free' | 'gemini-free'
+const EDITION = 'omni-pro'; // 'omni-pro' | 'gpt-free' | 'gemini-free'
 const EDITION_META = {
   'omni-pro': {
     title: 'Omni Local Bridge 安全控制工作台',
-    badge: 'Pro 二合一全自动版',
+    badge: 'Gemini 全功能版',
     connectHeading: '一键接入（ChatGPT + Gemini 共用）',
     caps: ['文件索引与查找', '批量分页读取', '图片预览', '中文 UTF-8 命令', '双端交接与共享记忆', '文件编辑历史恢复'],
   },
@@ -328,6 +367,17 @@ function esc(str) {
   return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 }
 
+// 记忆/断点的时间存的是 UTC ISO 串，不能 slice(0,19) 直接截——那会把 UTC 当本地时间显示，
+// 在 +08:00 上整整差 8 小时，跟同一页的快照面板对不上。统一解析后按本机时区渲染。
+function fmtLocal(iso) {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  const p = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} `
+    + `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}`;
+}
+
 function updateFullWarn() {
   $('fullWarn').style.display = $('permissionMode').value === 'full' ? 'block' : 'none';
 }
@@ -353,7 +403,7 @@ function renderServiceUnavailable() {
 
 function renderConnectionState(data) {
   const issues = data.runtimeProblems || {};
-  const messages = [issues.project, issues.oauth].filter(Boolean);
+  const messages = [issues.project, issues.oauth, issues.tunnel, issues.snapshots, issues.memory].filter(Boolean);
   $('runtimeProblem').hidden = !messages.length;
   $('runtimeProblem').textContent = messages.join(' ');
   $('copyUrlBtn').disabled = !data.mcpUrl?.startsWith('https://') || !!issues.tunnel;
@@ -433,6 +483,8 @@ function applyLoadedStatus(data) {
   $('pathPrefix').value = s.pathPrefix || '';
   $('commandTimeoutSec').value = s.commandTimeoutSec;
   $('accessTokenDays').value = s.accessTokenDays;
+  if ($('snapshotEnabled')) $('snapshotEnabled').checked = s.snapshotEnabled !== false;
+  if ($('memoryEnabled')) $('memoryEnabled').checked = s.memoryEnabled !== false;
   updateFullWarn();
   settingsReady = true;
   renderWorkspaceState(data);
@@ -510,40 +562,79 @@ async function loadAudit() {
 
 async function loadSnapshots() {
   if (!isPro) return;
-  const res = await apiFetch('/api/snapshots?limit=20');
-  const data = await res.json();
-  const body = $('snapBody');
-  if (!data.snapshots?.length) {
-    body.innerHTML = '<tr><td colspan="5">暂无文件编辑快照（仅记录 write_file / edit_file 修改前的文本备份）</td></tr>';
-    return;
+  try {
+    const res = await apiFetch('/api/snapshots?limit=20');
+    const data = await res.json();
+    const body = $('snapBody');
+    const st = data.stats;
+    $('snapStats').textContent = st ? `共 ${st.count} 条 · 占用 ${(st.totalBytes / 1048576).toFixed(1)}MB / 上限 ${st.maxTotalMb}MB` : '';
+    if (!data.snapshots?.length) {
+      body.innerHTML = '<tr><td colspan="5">暂无文件编辑快照（仅记录 write_file / edit_file 修改前的原字节备份）</td></tr>';
+      return;
+    }
+    body.innerHTML = data.snapshots.map(s => `<tr>
+      <td class="mono">${esc(new Date(s.at).toLocaleString())}</td>
+      <td class="mono">${esc(s.tool)}</td>
+      <td class="mono">${esc(s.targetPath || '')}${s.existed ? '' : ' <span class="pill">新建 · 恢复即删除</span>'}</td>
+      <td class="mono">${s.bytes} B${s.restorable ? '' : ' · 不可恢复'}</td>
+      <td>${s.restorable
+        ? `<button class="btn-amber btn-sm" onclick="rollbackSnap('${esc(s.id)}')">恢复此文件编辑前版本</button>`
+        : `<span class="mono" title="${esc(s.note)}">超出体积上限，仅存元数据</span>`}</td>
+    </tr>`).join('');
+  } catch (err) {
+    $('snapBody').innerHTML = `<tr><td colspan="5">读取快照失败：${esc(err.message)}</td></tr>`;
   }
-  body.innerHTML = data.snapshots.map(s => `<tr>
-    <td class="mono">${esc(s.at.slice(11, 19))}</td>
-    <td class="mono">${esc(s.tool)}</td>
-    <td class="mono">${esc(s.targetPath || '')}</td>
-    <td class="mono">${s.bytes} B</td>
-    <td><button class="btn-amber btn-sm" onclick="rollbackSnap('${esc(s.id)}')">恢复此文件编辑前版本</button></td>
-  </tr>`).join('');
 }
 
 window.rollbackSnap = async id => {
   const res = await apiFetch('/api/rollback', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
   const data = await res.json();
   if (!data.ok) return showMsg('恢复失败：' + data.error, true);
-  showMsg('已恢复该文本文件编辑前快照：' + data.restored.targetPath);
-  await loadAudit();
+  const verb = data.restored.action === 'deleted' ? '已删除（该文件在原快照时刻并不存在）' : '已恢复该文本文件编辑前快照';
+  showMsg(`${verb}：${data.restored.targetPath}`);
+  await Promise.all([loadAudit(), loadSnapshots()]);
 };
 
 async function loadMemory() {
   if (!isPro) return;
-  const res = await apiFetch('/api/memory?limit=20');
-  const data = await res.json();
-  const rows = [
-    ...(data.checkpoints || []).map(c => `<tr><td class="mono">[断点] ${esc(c.project)}</td><td>${esc(c.project)}</td><td>${esc((c.goal || '').slice(0, 120))}</td><td class="mono">${esc((c.updatedAt || '').slice(0, 19))}</td></tr>`),
-    ...(data.items || []).map(i => `<tr><td class="mono">${esc(i.key)}</td><td>${esc(i.project)}</td><td>${esc((i.content || '').slice(0, 120))}</td><td class="mono">${esc((i.updatedAt || '').slice(0, 19))}</td></tr>`),
-  ];
-  $('memBody').innerHTML = rows.length ? rows.join('') : '<tr><td colspan="4">暂无共享记忆</td></tr>';
+  try {
+    const q = $('memQuery').value.trim();
+    const endpoint = q
+      ? `/api/memory/search?q=${encodeURIComponent(q)}&limit=20`
+      : '/api/memory?limit=20';
+    const res = await apiFetch(endpoint);
+    const data = await res.json();
+    if (!data.ok) throw new Error(data.error || '读取失败');
+    const rows = [
+      ...(data.checkpoints || []).map(c => `<tr>
+        <td class="mono">[断点] ${esc(c.project)}</td>
+        <td>${esc(c.project)}</td>
+        <td title="${esc(c.notes || '')}">${esc((c.goal || '').slice(0, 120))}</td>
+        <td class="mono">${esc(fmtLocal(c.updatedAt))}</td>
+        <td><button class="btn-red btn-sm" onclick="deleteMem('${esc(c.id)}')">删除</button></td>
+      </tr>`),
+      ...(data.items || []).map(i => `<tr>
+        <td class="mono">${esc(i.key)}</td>
+        <td>${esc(i.project)}</td>
+        <td title="${esc(i.content || '')}">${esc((i.content || '').slice(0, 120))}</td>
+        <td class="mono">${esc(fmtLocal(i.updatedAt))}</td>
+        <td><button class="btn-red btn-sm" onclick="deleteMem('${esc(i.id)}')">删除</button></td>
+      </tr>`),
+    ];
+    $('memBody').innerHTML = rows.length ? rows.join('') : `<tr><td colspan="5">${q ? '没有匹配「' + esc(q) + '」的记忆或断点' : '暂无共享记忆'}</td></tr>`;
+  } catch (err) {
+    $('memBody').innerHTML = `<tr><td colspan="5">读取记忆失败：${esc(err.message)}</td></tr>`;
+  }
 }
+
+window.deleteMem = async id => {
+  if (!confirm('确认删除这条共享记忆？删除后另一个 AI 也读不到了，不可撤销。')) return;
+  const res = await apiFetch('/api/memory/delete', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ id }) });
+  const data = await res.json();
+  if (!data.ok) return showMsg('删除失败：' + data.error, true);
+  showMsg(`已删除 ${data.deleted} 条记忆记录。`);
+  await Promise.all([loadAudit(), loadMemory()]);
+};
 
 async function commitSave(payload) {
   const res = await apiFetch('/api/settings', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) });
@@ -571,6 +662,8 @@ $('saveBtn').addEventListener('click', async () => {
     commandTimeoutSec: Number($('commandTimeoutSec').value),
     accessTokenDays: Number($('accessTokenDays').value),
     refreshTokenDays: Number($('accessTokenDays').value),
+    snapshotEnabled: $('snapshotEnabled').checked,
+    memoryEnabled: $('memoryEnabled').checked,
   };
   if (payload.permissionMode === 'full') {
     pendingSavePayload = payload;
@@ -652,6 +745,9 @@ $('refreshAuditBtn').addEventListener('click', loadAudit);
 if (isPro) {
   $('refreshSnapBtn').addEventListener('click', loadSnapshots);
   $('refreshMemBtn').addEventListener('click', loadMemory);
+  $('memSearchBtn').addEventListener('click', loadMemory);
+  $('memClearBtn').addEventListener('click', () => { $('memQuery').value = ''; void loadMemory(); });
+  $('memQuery').addEventListener('keydown', e => { if (e.key === 'Enter') void loadMemory(); });
 }
 
 Promise.all([loadStatus(), loadAudit(), loadSnapshots(), loadMemory()]);

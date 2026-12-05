@@ -61,7 +61,7 @@ try {
   assert.equal(health.ok, true);
   const manifest = JSON.parse(await fs.readFile(new URL('../package.json', import.meta.url), 'utf8'));
   assert.equal(health.version, manifest.version);
-  assert.equal(health.tools, 18, 'Expected file, project and command tools for this edition');
+  assert.equal(health.tools, 26, 'Expected file, project, command, image, snapshot and memory tools for this edition');
   async function authorizeClient(loopbackRedirect) {
 
   const reg = await fetch(`${base}/register`, {
@@ -133,8 +133,11 @@ try {
       requestInit: { headers: { Authorization: 'Bearer ' + auth.access_token } },
     }));
     const names = (await client.listTools()).tools.map(tool => tool.name);
-    assert.equal(names.includes('memory_save'), false);
-    assert.equal(names.includes('view_image'), false);
+    // 补齐后的能力必须真的在工具清单里
+    for (const expected of ['view_image', 'memory_save', 'memory_list', 'memory_search', 'memory_delete',
+      'project_checkpoint', 'task_checkpoint', 'delivery_review']) {
+      assert.ok(names.includes(expected), `Missing tool: ${expected}`);
+    }
     await fs.writeFile(path.join(workspace, '项目.txt'), '交接验收', 'utf8');
     async function call(name, args) {
       const result = await client.callTool({ name, arguments: args });

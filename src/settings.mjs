@@ -21,6 +21,12 @@ export function defaultSettings(projectRoot) {
     commandTimeoutSec: 65,
     screenshotCompress: true,
     screenshotMaxKb: 90,
+    // 编辑历史与共享记忆：默认开启。关掉之后写文件不再落备份、记忆工具整体消失。
+    snapshotEnabled: true,
+    snapshotKeepPerFile: 20,
+    snapshotMaxTotalMb: 512,
+    memoryEnabled: true,
+    memoryMaxItems: 2000,
   };
 }
 
@@ -50,6 +56,11 @@ export function normalizeSettings(raw, defaults) {
   s.commandTimeoutSec = Math.max(5, Math.min(600, Math.round(Number(s.commandTimeoutSec) || 65)));
   s.screenshotCompress = s.screenshotCompress !== false;
   s.screenshotMaxKb = Math.max(20, Math.min(512, Math.round(Number(s.screenshotMaxKb) || 90)));
+  s.snapshotEnabled = s.snapshotEnabled !== false;
+  s.snapshotKeepPerFile = Math.max(1, Math.min(200, Math.round(Number(s.snapshotKeepPerFile) || 20)));
+  s.snapshotMaxTotalMb = Math.max(16, Math.min(8192, Math.round(Number(s.snapshotMaxTotalMb) || 512)));
+  s.memoryEnabled = s.memoryEnabled !== false;
+  s.memoryMaxItems = Math.max(50, Math.min(20000, Math.round(Number(s.memoryMaxItems) || 2000)));
   return s;
 }
 

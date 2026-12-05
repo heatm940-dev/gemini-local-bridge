@@ -3,10 +3,11 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { z } from 'zod';
 import { blocked, checkedPath, gateAction, isPrivatePath } from '../security.mjs';
+import { PRODUCT_NAME, PRODUCT_VERSION } from '../version.mjs';
 
 const sha256 = text => createHash('sha256').update(text, 'utf8').digest('hex');
 
-export function createWorkspaceTools({ getSettings, checkWorkspace, audit, customApprove, getDesktopStatus, snapshots, projectTools }) {
+export function createWorkspaceTools({ getSettings, checkWorkspace, audit, customApprove, getDesktopStatus, snapshots, projectTools, preview, getPreviewOrigin }) {
   const tools = [
     {
       name: 'local_status',
@@ -20,8 +21,8 @@ export function createWorkspaceTools({ getSettings, checkWorkspace, audit, custo
           content: [{
             type: 'text',
             text: JSON.stringify({
-              name: 'gemini-local-bridge',
-              version: '1.0.2',
+              name: PRODUCT_NAME,
+              version: PRODUCT_VERSION,
               permissionMode: s.permissionMode,
               approvalMode: s.approvalMode,
               emergencyPaused: s.emergencyPaused,
@@ -29,6 +30,12 @@ export function createWorkspaceTools({ getSettings, checkWorkspace, audit, custo
               workspaceProblem: await checkWorkspace(),
               extraDirectories: s.extraDirectories,
               desktopAutomation: getDesktopStatus(),
+              // 新增能力在 local_status 里自报，AI 能据此判断该不该调 view_image / memory_*
+              capabilities: {
+                snapshots: Boolean(snapshots),
+                imagePreview: Boolean(preview),
+                sharedMemory: Boolean(projectTools),
+              },
             }, null, 2),
           }],
         };
@@ -105,6 +112,49 @@ export function createWorkspaceTools({ getSettings, checkWorkspace, audit, custo
               content: slice,
             }, null, 2),
           }],
+        };
+      },
+    },
+    {
+      name: 'view_image',
+      description: 'Preview an image file (PNG/JPEG/WebP/GIF/BMP, verified by magic bytes, max 8 MiB). Returns MCP image content when the client accepts it, and always returns a loopback preview URL that works even when the client drops image content.',
+      inputSchema: {
+        type: 'object',
+        properties: {
+          path: { type: 'string' },
+          maxWidth: { type: 'integer', minimum: 64, maximum: 4096, default: 1280 },
+        },
+        required: ['path'],
+        additionalProperties: false,
+      },
+      kind: 'read',
+      schema: z.object({
+        path: z.string().min(1),
+        maxWidth: z.number().int().min(64).max(4096).default(1280),
+      }).strict(),
+      async run({ path: inputPath, maxWidth }) {
+        if (!preview) throw new Error('Image preview is unavailable because the console server is disabled.');
+        const loaded = await preview.read(inputPath);
+        const issued = preview.issueToken(loaded);
+        const origin = getPreviewOrigin?.() || '';
+        const meta = {
+          path: loaded.file,
+          mimeType: loaded.mimeType,
+          bytes: loaded.size,
+          maxWidth,
+          // 没有内置解码器，返回的是原图；这里如实说明，不要让模型以为拿到的是缩放图
+          resized: false,
+          previewUrl: origin ? `${origin}/preview/${issued.token}` : null,
+          expiresAt: issued.expiresAt,
+          note: origin
+            ? 'Open previewUrl in a local browser to look at the image. The link is loopback-only, single use, and expires in 5 minutes.'
+            : 'No console server is running, so only the image content is available.',
+        };
+        return {
+          content: [
+            { type: 'image', mimeType: loaded.mimeType, data: loaded.bytes.toString('base64') },
+            { type: 'text', text: JSON.stringify(meta, null, 2) },
+          ],
         };
       },
     },

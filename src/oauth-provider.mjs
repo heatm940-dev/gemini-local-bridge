@@ -336,6 +336,18 @@ export async function createOmniOAuthProvider({
     },
 
     hasWriteProblem: () => writeProblem,
+    // 拿到某个 access token 对应的客户端资料，用来判断这个平台的连接器收不收 image content。
+    // 只回 clientId 与 redirect_uris，不回任何凭据。
+    async clientForAccessToken(token) {
+      const entry = store.tokens[sha256Hex(String(token || ''))];
+      if (!entry) return null;
+      const client = store.clients[entry.clientId];
+      return {
+        clientId: entry.clientId,
+        redirectUris: Array.isArray(client?.redirect_uris) ? [...client.redirect_uris] : [],
+        clientName: client?.client_name || '',
+      };
+    },
     close: () => saveChain,
   };
 }

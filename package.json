@@ -7,11 +7,16 @@
     "zod": "4.6.7",
     "express": "^5.1.0"
   },
-  "version": "1.0.2",
+  "version": "2.0.1",
   "name": "gemini-local-bridge",
   "scripts": {
     "start": "node src/server.mjs",
-    "test": "node test/verify.mjs"
+    "test": "node test/verify.mjs && node test/verify-capabilities.mjs && node test/verify-console-api.mjs",
+    "test:base": "node test/verify.mjs",
+    "test:capabilities": "node test/verify-capabilities.mjs",
+    "test:console": "node test/verify-console-api.mjs",
+    "shot": "node test/shot-inline.mjs",
+    "audit": "node test/cdp-audit.mjs"
   },
   "type": "module",
   "license": "MIT",

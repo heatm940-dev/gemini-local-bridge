@@ -42,9 +42,11 @@ function killProcessTree(child) {
   }
 }
 
-export function createCommandTools({ getSettings, audit, customApprove }) {
+export function createCommandTools({ getSettings, audit, customApprove, redact }) {
   const jobs = new Map();
   const maxStoredJobs = 50;
+  // redact 由 server.mjs 注入；没有注入时退化成恒等函数，不影响原有行为
+  const scrub = typeof redact === 'function' ? redact : text => text;
 
   function pruneFinishedJobs() {
     if (jobs.size <= maxStoredJobs) return;
@@ -156,14 +158,31 @@ export function createCommandTools({ getSettings, audit, customApprove }) {
         cwd: z.string().default('.'),
         timeoutSeconds: z.number().int().min(1).max(600).optional(),
       }).strict(),
-      async run({ engine, command, cwd, timeoutSeconds }) {
+      async run({ engine, command, cwd, timeoutSeconds }, signal) {
         const settings = getSettings();
         const resolvedCwd = await checkedPath(cwd, settings);
         const st = await fs.stat(resolvedCwd);
         if (!st.isDirectory()) throw new Error('cwd must be an existing directory.');
         const timeout = timeoutSeconds ?? settings.commandTimeoutSec ?? 65;
         const job = spawnJob({ engine, command, cwd: resolvedCwd, timeoutSec: timeout });
-        await job.done;
+        // 网页端断开（用户关标签页 / 连接超时）时 res 触发 close → AbortController.abort()。
+        // 原实现只在超时那一刻杀进程，断线后会一直挂到 timeout 秒，白占 CPU 且留下无人认领的子进程。
+        let aborted = false;
+        const onAbort = () => {
+          if (job.status !== 'running' || !job.child) return;
+          aborted = true;
+          job.stoppedByUser = true;
+          killProcessTree(job.child);
+        };
+        if (signal) {
+          if (signal.aborted) onAbort();
+          else signal.addEventListener('abort', onAbort, { once: true });
+        }
+        try {
+          await job.done;
+        } finally {
+          signal?.removeEventListener?.('abort', onAbort);
+        }
         return {
           content: [{
             type: 'text',
@@ -174,8 +193,9 @@ export function createCommandTools({ getSettings, audit, customApprove }) {
               status: job.status,
               exitCode: job.exitCode,
               timedOut: job.timedOut,
-              stdout: job.stdout,
-              stderr: job.stderr,
+              callerDisconnected: aborted,
+              stdout: scrub(job.stdout),
+              stderr: scrub(job.stderr),
             }, null, 2),
           }],
         };
@@ -263,8 +283,8 @@ export function createCommandTools({ getSettings, audit, customApprove }) {
               status: job.status,
               exitCode: job.exitCode,
               timedOut: job.timedOut,
-              stdout: job.stdout.slice(stdoutOffset, stdoutOffset + 20000),
-              stderr: job.stderr.slice(stderrOffset, stderrOffset + 20000),
+              stdout: scrub(job.stdout.slice(stdoutOffset, stdoutOffset + 20000)),
+              stderr: scrub(job.stderr.slice(stderrOffset, stderrOffset + 20000)),
               nextStdoutOffset: job.stdout.length,
               nextStderrOffset: job.stderr.length,
             }, null, 2),
@@ -315,7 +335,7 @@ export function createCommandTools({ getSettings, audit, customApprove }) {
       }
       try {
         const parsed = tool.schema.parse(rawArgs ?? {});
-        const res = await tool.run(parsed);
+        const res = await tool.run(parsed, signal);
         audit.record({ tool: name, args: parsed, outcome: res.isError ? 'ERROR' : 'OK', ok: !res.isError, durationMs: Date.now() - started });
         return res;
       } catch (err) {

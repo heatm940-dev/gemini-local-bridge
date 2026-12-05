@@ -47,6 +47,8 @@ export async function startConsoleServer({
   audit,
   memory,
   snapshots,
+  preview,
+  resolvePath,
   onRestart,
   onShutdown,
 }) {
@@ -65,11 +67,34 @@ export async function startConsoleServer({
       }
 
       const origin = 'http://' + req.headers.host;
+      const url = new URL(req.url || '/', 'http://127.0.0.1');
+
+      // 预览短链故意放在鉴权之前：浏览器直接打开链接时不带 X-Console-Session 头，
+      // 这里改成靠不可猜的单次 token 兜（32→24 字节 base64url，5 分钟过期，用过即失效）。
+      if (req.method === 'GET' && url.pathname.startsWith('/preview/')) {
+        const entry = preview?.take(url.pathname.slice('/preview/'.length));
+        if (!entry) {
+          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store' });
+          res.end('预览链接已过期或已被使用。请让 AI 重新调用 view_image。');
+          return;
+        }
+        res.writeHead(200, {
+          'Content-Type': entry.mimeType,
+          'Content-Length': String(entry.bytes.length),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+          'Content-Security-Policy': "default-src 'none'; img-src 'self'",
+          'Content-Disposition': 'inline; filename="' +
+            String(entry.file).split(/[\\/]/).pop().replace(/["\\]/g, '_') + '"',
+        });
+        res.end(entry.bytes);
+        return;
+      }
+
       if ((req.headers.origin && req.headers.origin !== origin) || req.headers['sec-fetch-site'] === 'cross-site') {
         return sendJson(res, 403, { error: 'Local console only' });
       }
       res.setHeader('X-Frame-Options', 'DENY');
-      const url = new URL(req.url || '/', 'http://127.0.0.1');
 
       if (req.method === 'GET' && url.pathname === '/') {
         if (nativeKey) return sendJson(res, 404, { error: 'Open BridgeClient.exe on Windows.' });
@@ -125,8 +150,8 @@ export async function startConsoleServer({
             (configuredConnection !== undefined && s.installerConnection !== configuredConnection)),
           desktop: getDesktopStatus(),
           memorySummary: {
-            items: memory.listAll(1).totalItems,
-            checkpoints: memory.listAll(1).totalCheckpoints,
+            totalItems: memory.listAll(1).totalItems,
+            totalCheckpoints: memory.listAll(1).totalCheckpoints,
           },
           settings: s,
           workspaceProblem: await checkWorkspace(),
@@ -165,20 +190,50 @@ export async function startConsoleServer({
 
       if (req.method === 'GET' && url.pathname === '/api/memory') {
         const limit = Number(url.searchParams.get('limit')) || 30;
-        sendJson(res, 200, { ok: true, ...(memory ? memory.listAll(limit) : { items: [], checkpoints: [] }) });
+        const project = url.searchParams.get('project') || '';
+        sendJson(res, 200, { ok: true, ...(memory ? memory.listAll(limit, project) : { items: [], checkpoints: [], totalItems: 0, totalCheckpoints: 0 }) });
+        return;
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/memory/search') {
+        const query = url.searchParams.get('q') || '';
+        if (!memory?.search) return sendJson(res, 200, { ok: true, query, items: [], checkpoints: [], hits: 0 });
+        sendJson(res, 200, { ok: true, ...memory.search({
+          query,
+          limit: Number(url.searchParams.get('limit')) || 20,
+          project: url.searchParams.get('project') || '',
+        }) });
+        return;
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/memory/delete') {
+        if (!memory?.remove) return sendJson(res, 404, { ok: false, error: 'Memory disabled' });
+        const body = await readJsonBody(req);
+        const removed = memory.remove({ id: body.id, key: body.key, project: body.project });
+        audit.record({
+          tool: 'console.memory_delete',
+          args: { id: body.id || null, key: body.key || null, project: body.project || '' },
+          outcome: 'MEMORY_DELETE_OK',
+          ok: true,
+          reason: `Deleted ${removed.deleted} memory record(s)`,
+        });
+        sendJson(res, 200, { ok: true, ...removed });
         return;
       }
 
       if (req.method === 'GET' && url.pathname === '/api/snapshots') {
         const limit = Number(url.searchParams.get('limit')) || 30;
-        sendJson(res, 200, { ok: true, snapshots: snapshots ? snapshots.list(limit) : [] });
+        sendJson(res, 200, { ok: true, snapshots: snapshots ? snapshots.list(limit) : [], stats: snapshots?.stats?.() ?? null });
         return;
       }
 
       if (req.method === 'POST' && url.pathname === '/api/rollback') {
         if (!snapshots) return sendJson(res, 404, { ok: false, error: 'Snapshots disabled' });
         const body = await readJsonBody(req);
-        const restored = await snapshots.rollback(body.id);
+        // 恢复前必须再过一遍路径围栏：快照里存的是绝对路径，但当前权限模式可能已经收紧
+        const restored = await snapshots.rollback(body.id, {
+          resolvePath: async target => (resolvePath ? resolvePath(target) : target),
+        });
         audit.record({
           tool: 'console.rollback',
           args: { id: body.id, targetPath: restored.targetPath },

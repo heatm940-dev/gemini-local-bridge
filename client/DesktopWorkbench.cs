@@ -116,19 +116,30 @@ sealed partial class DesktopWorkbench : Form
         else if (left || right) message.Result = new IntPtr(left ? 10 : 11);
     }
 
+    // 只放行工作台自身这一个地址。比较前做归一化：WebView2 传进来的 Uri 可能带
+    // 结尾斜杠、可能大小写不一致，直接字符串相等会误判成"外部地址"而把正常导航砍掉。
+    static bool IsWorkbench(string target) {
+        if (string.IsNullOrEmpty(target)) return false;
+        Uri candidate;
+        if (!Uri.TryCreate(target, UriKind.Absolute, out candidate)) return false;
+        return string.Equals(candidate.GetLeftPart(UriPartial.Authority) + "/", Address, StringComparison.OrdinalIgnoreCase);
+    }
+
     async void OpenWorkbench(object sender, EventArgs args) {
         try {
             string profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
                 "Omni Local Bridge", "Workbench");
-            await view.EnsureCoreWebView2Async(await CoreWebView2Environment.CreateAsync(null, profile));
-            var web = view.CoreWebView2;
+            var web = await CreateWebView(profile);
             web.Settings.AreHostObjectsAllowed = false;
             web.Settings.AreDevToolsEnabled = false;
             web.Settings.AreDefaultContextMenusEnabled = false;
             web.Settings.IsPasswordAutosaveEnabled = false;
             web.Settings.IsGeneralAutofillEnabled = false;
-            web.NavigationStarting += (s, e) => { if (e.Uri != Address) e.Cancel = true; };
-            web.FrameNavigationStarting += (s, e) => e.Cancel = true;
+            web.NavigationStarting += (s, e) => { if (!IsWorkbench(e.Uri)) e.Cancel = true; };
+            // 这一层拦的是 iframe / 子框架导航。注意它**对主框架同样触发**，
+            // 所以必须和上一行用同一个判断——无条件 Cancel 会把 Navigate(Address)
+            // 自己砍掉，页面永远停在 about:blank（表现为窗口空白、"启动失败"）。
+            web.FrameNavigationStarting += (s, e) => { if (!IsWorkbench(e.Uri)) e.Cancel = true; };
             web.NewWindowRequested += (s, e) => e.Handled = true;
             web.DownloadStarting += (s, e) => e.Cancel = true;
             web.PermissionRequested += (s, e) => e.State = CoreWebView2PermissionState.Deny;
@@ -140,6 +151,32 @@ sealed partial class DesktopWorkbench : Form
                 Environment.NewLine + error.Message, Text, MessageBoxButtons.OK, MessageBoxIcon.Error);
             Close();
         }
+    }
+
+    // 建 WebView2 环境，固定走软件渲染（不起 GPU 进程）。
+    //
+    // 为什么要关 GPU：部分机器上 WebView2 的 GPU 进程连续崩溃
+    // （chrome_debug.log: exit_code=5 = ACCESS_DENIED）。Chromium 重试 6 次后直接
+    // "FATAL: GPU process isn't usable. Goodbye." 把整个浏览器进程带走，窗口只剩
+    // 一块未绘制的灰底 —— 就是白屏，且 EnsureCoreWebView2Async 并不抛异常。
+    // 单写 --disable-gpu 不够：软件合成依旧会拉起 GPU 进程，必须连 GPU 沙箱
+    // 和 --no-sandbox 一起关掉，才是真正不依赖 GPU 的路径。
+    //
+    // 代价：工作台是纯静态页面（内嵌 HTML + fetch 本机 API），没有 WebGL、
+    // 没有 canvas 动画、没有视频，软件合成的差别人眼看不出来。换"一定能打开"。
+    async Task<CoreWebView2> CreateWebView(string profile) {
+        var options = new CoreWebView2EnvironmentOptions(
+            "--disable-gpu --disable-gpu-compositing --disable-gpu-sandbox --no-sandbox --in-process-gpu");
+        var environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
+        await view.EnsureCoreWebView2Async(environment);
+        var web = view.CoreWebView2;
+        web.ProcessFailed += (s, e) => {
+            // 真崩了就把话说清楚，别让用户对着一块灰底猜。
+            if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited) return;
+            try { MessageBox.Show(this, "本地界面进程已退出，请重新打开客户端。", Text,
+                MessageBoxButtons.OK, MessageBoxIcon.Warning); } catch { }
+        };
+        return web;
     }
 
 

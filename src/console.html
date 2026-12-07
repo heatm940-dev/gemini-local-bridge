@@ -431,8 +431,18 @@ function renderConnectionState(data) {
   }
 }
 
+// 服务恢复后把历史红色错误条抹掉。
+// loadStatus() 失败时会 write 一条"读取状态失败"，但成功分支以前只更新数据、
+// 不管那条提示 —— 结果服务其实早就正常了，页面顶上的红条还一直挂着，
+// 看起来像一直在报错（客户端刚启动那一两秒服务还没起来，最容易撞上）。
+function clearErrorMsg() {
+  const b = $('banner');
+  if (b.classList.contains('err')) { b.textContent = ''; b.className = 'msg'; }
+}
+
 function renderWorkspaceState(data) {
   renderConnectionState(data);
+  clearErrorMsg();
   $('saveBtn').disabled = false;
   const s = data.settings;
   const workspaceWarning = data.workspaceProblem?.message || "";
@@ -469,6 +479,7 @@ async function pollWorkspaceState() {
 
 function applyLoadedStatus(data) {
   const s = data.settings;
+  clearErrorMsg();
   $('metaLine').textContent = `PID ${data.pid} · 桥端口 ${data.bridgePort} · 工作台 127.0.0.1:${data.consolePort} · 已运行 ${data.uptimeSec}s`;
 
 

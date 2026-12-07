@@ -167,9 +167,32 @@ sealed partial class DesktopWorkbench : Form
     async Task<CoreWebView2> CreateWebView(string profile) {
         var options = new CoreWebView2EnvironmentOptions(
             "--disable-gpu --disable-gpu-compositing --disable-gpu-sandbox --no-sandbox --in-process-gpu");
-        var environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
-        await view.EnsureCoreWebView2Async(environment);
-        var web = view.CoreWebView2;
+        CoreWebView2 web = null;
+        // 上一次客户端被任务管理器结束（或被强杀）时，WebView2 的 browser 子进程
+        // 可能还活着并占着 profile 目录，此时新建环境会抛
+        // CO_E_SERVER_EXEC_FAILURE (0x80080005)。等于用户"刚关掉又马上打开"就必然失败。
+        // 这里等一会儿重试足够：残留进程收尾通常就在一两秒内。
+        //
+        // 不要只 catch COMException —— WebView2 托管层会把底层失败包成别的类型
+        // （实测外层不是 COMException，所以按类型捕获会把重试整个跳过）。
+        // 这里对任何异常都重试，最坏情况只是多等 1.8 秒再报错，代价可以接受。
+        //
+        // 注意：C# 5 的 catch 块里不能 await，所以异常先记到 retry 里，出了 try 再等。
+        Exception last = null;
+        for (int attempt = 0; web == null; attempt++) {
+            bool retry = false;
+            try {
+                var environment = await CoreWebView2Environment.CreateAsync(null, profile, options);
+                await view.EnsureCoreWebView2Async(environment);
+                web = view.CoreWebView2;
+            } catch (Exception error) {
+                last = error;
+                if (attempt >= 3) throw;
+                retry = true;
+            }
+            if (retry) await Task.Delay(800);
+        }
+        if (web == null) throw last ?? new InvalidOperationException("无法初始化本地界面。");
         web.ProcessFailed += (s, e) => {
             // 真崩了就把话说清楚，别让用户对着一块灰底猜。
             if (e.ProcessFailedKind != CoreWebView2ProcessFailedKind.BrowserProcessExited) return;

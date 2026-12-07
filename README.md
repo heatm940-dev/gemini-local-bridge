@@ -2,7 +2,7 @@
 
 **让 Gemini 网页端读取、搜索你指定的 Windows 项目文件。** 用本地工作台管理权限和连接。MIT 开源，免费版无需激活码，首次使用保持默认只读即可。
 
-[![Version 2.0.2](https://img.shields.io/badge/version-2.0.2-14645b)](CHANGELOG.md)
+[![Version 2.0.3](https://img.shields.io/badge/version-2.0.3-14645b)](CHANGELOG.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-1264a3)](../../releases/latest)
 [![MIT](https://img.shields.io/badge/license-MIT-486860)](LICENSE)
 

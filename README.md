@@ -2,7 +2,7 @@
 
 **让 Gemini 网页端读取、搜索你指定的 Windows 项目文件。** 用本地工作台管理权限和连接。MIT 开源，免费版无需激活码，首次使用保持默认只读即可。
 
-[![Version 2.0.1](https://img.shields.io/badge/version-2.0.1-14645b)](CHANGELOG.md)
+[![Version 2.0.2](https://img.shields.io/badge/version-2.0.2-14645b)](CHANGELOG.md)
 [![Windows x64](https://img.shields.io/badge/Windows-x64-1264a3)](../../releases/latest)
 [![MIT](https://img.shields.io/badge/license-MIT-486860)](LICENSE)
 
@@ -50,7 +50,7 @@ flowchart LR
 3. 当前 EXE 未签名，Windows 可能提示未知发布者。先核对仓库来源和官方 SHA-256 校验单（随 Release 一同发布）。在 ZIP 所在目录打开 PowerShell，运行下面这行，把输出中的 Hash 和校验单里对应文件的值对照。
 
    ```powershell
-   Get-FileHash -Algorithm SHA256 -LiteralPath './gemini-local-bridge-2.0.1-win-x64-runtime.zip'
+   Get-FileHash -Algorithm SHA256 -LiteralPath './gemini-local-bridge-<版本>-win-x64-runtime.zip'
    ```
 
 ### 3. 首次检查与启动

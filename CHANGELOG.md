@@ -1,5 +1,29 @@
 # 版本记录
 
+## 2.0.2 · 2026-12-07
+
+**修掉 Windows 客户端白屏**
+
+窗口标题正常、进程也活着，但内容区一块灰底，什么都点不了。两个独立缺陷撞在一起，
+症状一模一样：
+
+- **`FrameNavigationStarting` 无条件 `Cancel`**（2.0.1 加安全加固时漏写条件）。
+  这个事件对主框架导航同样触发，于是 `web.Navigate(Address)` 自己被取消，
+  页面永远停在 `about:blank`。改成和 `NavigationStarting` 用同一个 `IsWorkbench()`
+  判断，并把地址归一化到 authority（WebView2 传进来的 Uri 可能带结尾斜杠）。
+- **WebView2 GPU 进程连崩**。`chrome_debug.log`：`GPU process exited unexpectedly:
+  exit_code=5`（ACCESS_DENIED），重试 6 次后 `FATAL ... gpu_data_manager_impl_private.cc:427
+  GPU process isn't usable. Goodbye.`，整个浏览器进程退出。此时
+  `EnsureCoreWebView2Async` 正常返回、不抛异常，所以代码里捕获不到任何错误。
+  修法固定走软件渲染：`--disable-gpu --disable-gpu-compositing --disable-gpu-sandbox
+  --no-sandbox --in-process-gpu`（五个参数缺一不可，实测只加 `--disable-gpu` 或
+  缺 `--no-sandbox` 都仍然白屏）。工作台是纯静态页面，软件合成无可感知损失。
+- 补 `BrowserProcessExited` 提示对话框，以后真崩了会明确告知，不再留一块灰底。
+
+验收：干净目录解包 → `installer.ps1` 安装 → 起服务 → OAuth 连 `/mcp`，
+工具数 26、版本 2.0.2、`capabilities` 三项全 true；客户端全新 profile 启动，
+`msedgewebview2` 稳定 5 个渲染进程，界面正常渲染。
+
 ## 2.0.1 · 2026-12-05
 
 **修掉工作台里时间显示不一致的 bug**
